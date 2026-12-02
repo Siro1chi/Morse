@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Morse Code Trainer</title>
+
+<!-- Настройки PWA -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#121214">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Morse">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' fill='%2318181b'/%3E%3Ccircle cx='170' cy='256' r='55' fill='%2322c55e'/%3E%3Crect x='265' y='201' width='130' height='110' rx='28' fill='%2322c55e'/%3E%3C/svg%3E">
+
+<style>
+  :root {
+    --bg: #121214;
+    --card: #1c1c1f;
+    --border: #333338;
+    --text: #e0e0e5;
+    --muted: #6e6e77;
+    --active: #22c55e;
+    --active-glow: rgba(34, 197, 94, 0.6);
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  body {
+    margin: 0; padding: 16px;
+    padding-top: max(16px, env(safe-area-inset-top));
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+  }
+  
+  .display-box {
+    width: 100%; max-width: 420px;
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px 16px; margin-bottom: 12px;
+  }
+  .output-row {
+    display: flex; justify-content: space-between; align-items: center;
+    min-height: 32px; gap: 10px;
+  }
+  #output-text {
+    font-size: 22px; letter-spacing: 2px; font-weight: bold;
+    word-break: break-all; color: #fff;
+  }
+  .clear-btn {
+    background: none; border: 1px solid var(--border); color: var(--muted);
+    border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 12px;
+    flex-shrink: 0;
+  }
+  .clear-btn:hover { color: #fff; border-color: #fff; }
+
+  .device {
+    width: 100%; max-width: 420px;
+    background: #18181b; border: 3px solid #52525b;
+    border-radius: 20px; padding: 10px;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.6);
+  }
+  svg { width: 100%; height: auto; display: block; }
+  
+  .line { stroke: #4b5563; stroke-width: 2.5; fill: none; transition: stroke 0.15s; }
+  .line.active { stroke: var(--active); stroke-width: 3.5; filter: drop-shadow(0 0 4px var(--active-glow)); }
+  
+  .node-shape { fill: #27272a; stroke: #71717a; stroke-width: 2; transition: all 0.15s; }
+  .node-shape.active { fill: var(--active); stroke: #bbf7d0; filter: drop-shadow(0 0 8px var(--active)); }
+
+  .letter { fill: #d4d4d8; font-size: 16px; font-weight: bold; text-anchor: middle; dominant-baseline: central; }
+  .letter.active { fill: var(--active); font-size: 18px; }
+
+  .controls {
+    width: 100%; max-width: 420px; margin-top: 16px;
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+  }
+  #key-btn {
+    width: 100%; height: 80px; border-radius: 16px;
+    background: linear-gradient(180deg, #2e2e34 0%, #1f1f23 100%);
+    border: 2px solid #52525b; color: #fff;
+    font-size: 18px; font-weight: bold; letter-spacing: 1px;
+    cursor: pointer; touch-action: manipulation;
+    box-shadow: 0 6px 0 #09090b; transition: transform 0.05s, box-shadow 0.05s;
+  }
+  #key-btn:active, #key-btn.pressed {
+    transform: translateY(4px);
+    box-shadow: 0 2px 0 #09090b;
+    border-color: var(--active); color: var(--active);
+  }
+  .hint { font-size: 12px; color: var(--muted); text-align: center; }
+</style>
+</head>
+<body>
+
+  <div class="display-box">
+    <div class="output-row">
+      <div id="output-text"></div>
+      <button class="clear-btn" onclick="clearText()">Очистить</button>
+    </div>
+  </div>
+
+  <div class="device">
+    <svg viewBox="0 0 360 460" id="morse-svg">
+      <text x="90" y="26" fill="#a1a1aa" font-size="16" font-weight="bold" text-anchor="middle" letter-spacing="2">MORSE</text>
+      <text x="270" y="26" fill="#a1a1aa" font-size="16" font-weight="bold" text-anchor="middle" letter-spacing="2">CODE</text>
+      <polygon points="172,22 188,22 180,35" fill="#71717a" id="start-tri"/>
+      <g id="edges-layer"></g>
+      <g id="nodes-layer"></g>
+    </svg>
+  </div>
+
+  <div class="controls">
+    <button id="key-btn">НАЖМИ ИЛИ ПРОБЕЛ</button>
+    <div class="hint">Короткое нажатие (&lt;0.22с) = ТОЧКА • Длинное = ТИРЕ</div>
+  </div>
+
+<script>
+const NODES = {
+  "-":    { x: 145, y: 65,  lx: 145, ly: 45,  char: "T", type: "dash", parent: "ROOT" },
+  ".":    { x: 215, y: 65,  lx: 215, ly: 45,  char: "E", type: "dot",  parent: "ROOT" },
+  "--":   { x: 95,  y: 65,  lx: 95,  ly: 45,  char: "M", type: "dash", parent: "-" },
+  "-.":   { x: 145, y: 175, lx: 162, ly: 175, char: "N", type: "dot",  parent: "-" },
+  ".-":   { x: 215, y: 175, lx: 198, ly: 175, char: "A", type: "dash", parent: "." },
+  "..":   { x: 265, y: 65,  lx: 265, ly: 45,  char: "I", type: "dot",  parent: "." },
+  "---":  { x: 45,  y: 65,  lx: 45,  ly: 45,  char: "O", type: "dash", parent: "--" },
+  "--.":  { x: 95,  y: 115, lx: 113, ly: 115, char: "G", type: "dot",  parent: "--" },
+  "-.-":  { x: 95,  y: 175, lx: 95,  ly: 155, char: "K", type: "dash", parent: "-." },
+  "-..":  { x: 145, y: 265, lx: 162, ly: 265, char: "D", type: "dot",  parent: "-." },
+  ".--":  { x: 215, y: 265, lx: 198, ly: 265, char: "W", type: "dash", parent: ".-" },
+  ".-.":  { x: 265, y: 175, lx: 265, ly: 195, char: "R", type: "dot",  parent: ".-" },
+  "..-":  { x: 265, y: 115, lx: 247, ly: 115, char: "U", type: "dash", parent: ".." },
+  "...":  { x: 315, y: 65,  lx: 315, ly: 45,  char: "S", type: "dot",  parent: ".." },
+  "--.-": { x: 45,  y: 115, lx: 45,  ly: 135, char: "Q", type: "dash", parent: "--." },
+  "--..": { x: 95,  y: 150, lx: 113, ly: 150, char: "Z", type: "dot",  parent: "--." },
+  "-.--": { x: 45,  y: 175, lx: 45,  ly: 155, char: "Y", type: "dash", parent: "-.-" },
+  "-.-.": { x: 95,  y: 215, lx: 113, ly: 215, char: "C", type: "dot",  parent: "-.-" },
+  "-..-": { x: 95,  y: 265, lx: 77,  ly: 265, char: "X", type: "dash", parent: "-.." },
+  "-...": { x: 145, y: 310, lx: 127, ly: 310, char: "B", type: "dot",  parent: "-.." },
+  ".---": { x: 215, y: 310, lx: 233, ly: 310, char: "J", type: "dash", parent: ".--" },
+  ".--.": { x: 265, y: 265, lx: 283, ly: 265, char: "P", type: "dot",  parent: ".--" },
+  ".-..": { x: 315, y: 175, lx: 333, ly: 175, char: "L", type: "dot",  parent: ".-." },
+  "..-.": { x: 265, y: 150, lx: 283, ly: 150, char: "F", type: "dot",  parent: "..-" },
+  "...-": { x: 315, y: 115, lx: 333, ly: 115, char: "V", type: "dash", parent: "..." },
+  "....": { x: 342, y: 65,  lx: 342, ly: 45,  char: "H", type: "dot",  parent: "..." }
+};
+
+const ROOT = { x: 180, y: 35 };
+
+function renderBoard() {
+  const edgesLayer = document.getElementById("edges-layer");
+  const nodesLayer = document.getElementById("nodes-layer");
+
+  for (const [code, node] of Object.entries(NODES)) {
+    const p = node.parent === "ROOT" ? ROOT : NODES[node.parent];
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    const d = (p.x === node.x || p.y === node.y) 
+      ? `M ${p.x} ${p.y} L ${node.x} ${node.y}`
+      : `M ${p.x} ${p.y} L ${p.x} ${node.y} L ${node.x} ${node.y}`;
+    line.setAttribute("d", d);
+    line.setAttribute("class", "line");
+    line.setAttribute("id", `edge-${code}`);
+    edgesLayer.appendChild(line);
+
+    let shape;
+    if (node.type === "dash") {
+      shape = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      shape.setAttribute("x", node.x - 7);
+      shape.setAttribute("y", node.y - 11);
+      shape.setAttribute("width", 14);
+      shape.setAttribute("height", 22);
+      shape.setAttribute("rx", 3);
+    } else {
+      shape = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      shape.setAttribute("cx", node.x);
+      shape.setAttribute("cy", node.y);
+      shape.setAttribute("r", 8);
+    }
+    shape.setAttribute("class", "node-shape");
+    shape.setAttribute("id", `shape-${code}`);
+    nodesLayer.appendChild(shape);
+
+    const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    text.setAttribute("x", node.lx);
+    text.setAttribute("y", node.ly);
+    text.setAttribute("class", "letter");
+    text.setAttribute("id", `char-${code}`);
+    text.textContent = node.char;
+    nodesLayer.appendChild(text);
+  }
+}
+
+let audioCtx = null;
+let oscillator = null;
+
+function startTone() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  oscillator = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  oscillator.type = 'sine';
+  oscillator.frequency.setValueAtTime(650, audioCtx.currentTime);
+  gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+  oscillator.connect(gain);
+  gain.connect(audioCtx.destination);
+  oscillator.start();
+}
+
+function stopTone() {
+  if (oscillator) {
+    oscillator.stop();
+    oscillator.disconnect();
+    oscillator = null;
+  }
+}
+
+let pressStartTime = 0;
+let currentCode = "";
+let commitTimer = null;
+let spaceTimer = null;
+let isPressed = false;
+
+const DOT_THRESHOLD = 220;
+const LETTER_PAUSE = 750;
+const WORD_PAUSE = 1800;
+
+function handlePressDown(e) {
+  if (e && e.type === "keydown" && e.code !== "Space") return;
+  if (e) e.preventDefault();
+  if (isPressed) return;
+  
+  isPressed = true;
+  pressStartTime = Date.now();
+  clearTimeout(commitTimer);
+  clearTimeout(spaceTimer);
+  
+  document.getElementById("key-btn").classList.add("pressed");
+  startTone();
+}
+
+function handlePressUp(e) {
+  if (e && e.type === "keyup" && e.code !== "Space") return;
+  if (!isPressed) return;
+  
+  isPressed = false;
+  const duration = Date.now() - pressStartTime;
+  document.getElementById("key-btn").classList.remove("pressed");
+  stopTone();
+
+  const symbol = duration < DOT_THRESHOLD ? "." : "-";
+  currentCode += symbol;
+  updateVisualPath();
+  commitTimer = setTimeout(commitLetter, LETTER_PAUSE);
+}
+
+function updateVisualPath() {
+  document.querySelectorAll(".active").forEach(el => el.classList.remove("active"));
+  let path = "";
+  for (let i = 0; i < currentCode.length; i++) {
+    path += currentCode[i];
+    document.getElementById(`edge-${path}`)?.classList.add("active");
+    document.getElementById(`shape-${path}`)?.classList.add("active");
+    if (i === currentCode.length - 1) document.getElementById(`char-${path}`)?.classList.add("active");
+  }
+}
+
+function commitLetter() {
+  const node = NODES[currentCode];
+  const outEl = document.getElementById("output-text");
+  
+  if (node) {
+    outEl.textContent += node.char;
+  }
+  
+  currentCode = "";
+  setTimeout(() => {
+    document.querySelectorAll(".active").forEach(el => el.classList.remove("active"));
+  }, 200);
+
+  if (outEl.textContent.length > 0 && !outEl.textContent.endsWith(" ")) {
+    spaceTimer = setTimeout(() => {
+      outEl.textContent += " ";
+    }, WORD_PAUSE);
+  }
+}
+
+function clearText() {
+  document.getElementById("output-text").textContent = "";
+  currentCode = "";
+  document.querySelectorAll(".active").forEach(el => el.classList.remove("active"));
+}
+
+const btn = document.getElementById("key-btn");
+btn.addEventListener("mousedown", handlePressDown);
+window.addEventListener("mouseup", handlePressUp);
+btn.addEventListener("touchstart", handlePressDown, { passive: false });
+window.addEventListener("touchend", handlePressUp);
+window.addEventListener("keydown", handlePressDown);
+window.addEventListener("keyup", handlePressUp);
+
+renderBoard();
+
+// Регистрация Service Worker для PWA
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+</script>
+</body>
+</html>
